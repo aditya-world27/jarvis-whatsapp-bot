@@ -17,7 +17,7 @@ API_KEY = os.environ.get("GEMINI_API_KEY") or "PLACEHOLDER_DO_NOT_PASTE_REAL_KEY
 genai.configure(api_key=API_KEY)
 
 # AI Model setup - Asli naam lag gaya!
-model = genai.GenerativeModel('gemini-2.5-flash')
+model = genai.GenerativeModel('gemini-3.5-flash-lite')
 
 @app.route('/', methods=['GET'])
 def home():
