@@ -25,11 +25,17 @@ def home():
 
 @app.route('/webhook', methods=['POST'])
 def whatsapp_webhook():
-    data = request.json
-    
-    sender = data.get("query", {}).get("sender", "").strip()
-    message = data.get("query", {}).get("message", "").strip()
-    
+    # Galat ya khali JSON par bhi crash nahi hoga
+    data = request.get_json(silent=True)
+    query = data.get("query") if isinstance(data, dict) else None
+    if not isinstance(query, dict):
+        return jsonify({"replies": []}), 400
+
+    sender = str(query.get("sender") or "").strip()
+    message = str(query.get("message") or "").strip()
+    if not message:
+        return jsonify({"replies": []})
+
     print(f"\n[INCOMING WHATSAPP] From: {sender} | Msg: {message}")
     
     # 1. BLOCKLIST CHECK (Hamare SQLite database se)
@@ -51,7 +57,7 @@ def whatsapp_webhook():
         User Message: "{message}"
         """
         
-        response = model.generate_content(prompt)
+        response = model.generate_content(prompt, request_options={"timeout": 20, "retry": None})
         jarvis_reply = response.text.replace("**", "").replace("*", "").strip()
         
         db.save_chat(f"WA_{sender}", message)
@@ -66,4 +72,4 @@ def whatsapp_webhook():
         return jsonify({"replies": [{"message": "Sir, J.A.R.V.I.S. here. Mere system cores abhi ek priority update par hain. Main aapse thodi der mein baat karta hoon!"}]})
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
