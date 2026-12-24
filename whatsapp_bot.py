@@ -1,4 +1,5 @@
 import os
+import re
 from flask import Flask, request, jsonify
 import google.generativeai as genai
 from database_manager import JARVISDatabase
@@ -18,6 +19,47 @@ genai.configure(api_key=API_KEY)
 
 # AI Model setup - Asli naam lag gaya!
 model = genai.GenerativeModel('gemini-3.5-flash-lite')
+
+# "Tum kaun ho?" jaise sawaal pehchanne ke liye
+WHO_ARE_YOU = re.compile(
+    r"\b(tum|tu|aap|ap)\s+(kaun|kon|koun)\b|\b(kaun|kon|koun)\s+(ho|h|hu|bol\w*|tum|aap|ap|tu)\b"
+    r"|\bwho\s*(are|r)\s*(you|u)\b|\bwho\s+is\s+this\b"
+    r"|\b(tumhara|tumara|aapka|apka|tera|your)\s+(naam|nam|name)\b|^\s*(kaun|kon|who)\W*$",
+    re.IGNORECASE,
+)
+
+def identity_rule(sender, message):
+    """Naam teesri baar poochne par hi batata hai."""
+    if not WHO_ARE_YOU.search(message):
+        return "Apna naam ya introduction mat do."
+    rows = db.conn.execute("SELECT message FROM chat_history WHERE sender=?", (f"WA_{sender}",)).fetchall()
+    count = 1 + sum(1 for (old,) in rows if WHO_ARE_YOU.search(old))
+    if count >= 3:
+        return "Is reply mein cute andaaz mein batao: tum Nova ho, Aditya ke assistant."
+    return "Saamne wala pooch raha hai ki tum kaun ho. Abhi naam mat batao, cute andaaz mein taal do. Khud ko Aditya ya insaan mat batao."
+
+def is_special(sender):
+    """SPECIAL_CONTACTS env variable (comma se alag naam ya number). Number code mein nahi likhte, repo public hai."""
+    digits = re.sub(r"\D", "", sender)[-10:]
+    for item in os.environ.get("SPECIAL_CONTACTS", "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        number = re.sub(r"\D", "", item)
+        if len(number) >= 10:
+            if number[-10:] == digits:
+                return True
+        elif item.lower() == sender.lower():
+            return True
+    return False
+
+def recent_chat(sender, limit=10):
+    """Sirf isi contact ki pichli baatein, taaki jawab repeat na ho."""
+    rows = db.conn.execute(
+        "SELECT sender, message FROM chat_history WHERE sender IN (?, ?) ORDER BY id DESC LIMIT ?",
+        (f"WA_{sender}", f"BOT_{sender}", limit),
+    ).fetchall()
+    return "\n".join(f"{'Tum' if who.startswith('BOT_') else 'Saamne wala'}: {text}" for who, text in reversed(rows))
 
 @app.route('/', methods=['GET'])
 def home():
@@ -48,13 +90,20 @@ def whatsapp_webhook():
         fav_lang = db.get_preference("language") or "Hinglish"
         fav_subj = db.get_preference("favorite_subject") or "Cybersecurity"
         
+        special = ""
+        if is_special(sender):
+            special = "Ye Aditya ke bahut khaas contact hain. Inse kareebi dost ki tarah baat karo: zyada funny, cute, masti bhari aur apnapan wali."
+
         prompt = f"""
         Tum ek WhatsApp chat assistant ho. Neeche diye message ka seedha reply likho.
 
         Style:
-        - Ek tech guy jaisa jise ethical hacking aur cybersecurity pasand hai: smart, confident aur professional, saath mein thoda cute aur friendly.
+        - Tumhari personality: tech aur ethical hacking pasand karne wala assistant, smart, professional, sweet aur cute.
+        - Saamne wale ka mood aur andaaz pehchano aur usi hisaab se reply do: masti par masti, serious baat par seedha jawab, udaasi par apnapan.
+        - Romantic ya flirty baat mat karo. Koi aisa message kare to pyaar se, halke andaaz mein baat ko normal dosti par le aao.
         - Natural {fav_lang}, jaise insaan WhatsApp par baat karta hai. Aam taur par 1-2 chhoti lines, kabhi kabhi ek emoji.
-        - Apna introduction mat do, apna naam ya creator khud se mat batao. Seedha baat ka jawab do.
+        - {identity_rule(sender, message)}
+        - Seedha baat ka jawab do.
         - Tech ka zikr tabhi karo jab baat se juda ho.
 
         Rules:
@@ -64,6 +113,12 @@ def whatsapp_webhook():
         - Hacking mein sirf safety aur legal learning ki madad karo. Kisi ke account, phone ya network mein bina permission ghusne ka tareeka mat batao.
         - Personal details, OTP, password, paise ya koi promise kisi ki taraf se mat do.
 
+        - Pichli chat padho. Wahi jawab, wahi shuruaat ya wahi emoji dobara mat do. Har baar naye tareeke se, insaan jaisa natural likho.
+        {special}
+
+        Pichli chat:
+        {recent_chat(sender)}
+
         User Message: "{message}"
         """
         
@@ -71,7 +126,7 @@ def whatsapp_webhook():
         jarvis_reply = response.text.replace("**", "").replace("*", "").strip()
         
         db.save_chat(f"WA_{sender}", message)
-        db.save_chat("JARVIS_WA", jarvis_reply)
+        db.save_chat(f"BOT_{sender}", jarvis_reply)
         
         # 🔥 YE LINE ADD KAR DI GAYI HAI TAASI BINA ERROR KE REPLY WHATSAPP PAR JAYE 🔥
         return jsonify({"replies": [{"message": jarvis_reply}]})
